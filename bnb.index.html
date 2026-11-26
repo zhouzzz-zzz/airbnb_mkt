@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Airbnb 封面圖片 1-6 評分分類器</title>
+  <!-- 引入 SheetJS 讀取與匯出標準 .xlsx 檔案 -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f5f6f8;
+      --card: #ffffff;
+      --primary: #ff385c;
+      --primary-hover: #e00b41;
+      --text: #222222;
+      --muted: #717171;
+      --border: #dddddd;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* 頂部進度與控制列 */
+    header {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+
+    .progress-wrap {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex: 1;
+    }
+
+    .progress-text {
+      font-weight: 700;
+      font-size: 16px;
+      white-space: nowrap;
+    }
+
+    .progress-bar-bg {
+      flex: 1;
+      max-width: 320px;
+      height: 10px;
+      background: #ebebeb;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--primary);
+      transition: width 0.25s ease;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn-secondary {
+      background: #f0f0f0;
+      color: var(--text);
+    }
+    .btn-secondary:hover {
+      background: #e2e2e2;
+    }
+
+    .btn-submit {
+      background: #cccccc;
+      color: #ffffff;
+      cursor: not-allowed;
+    }
+    .btn-submit.ready {
+      background: var(--primary);
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(255, 56, 92, 0.3);
+    }
+    .btn-submit.ready:hover {
+      background: var(--primary-hover);
+      transform: translateY(-1px);
+    }
+
+    /* 初始載入 Excel 畫面 */
+    #uploadScreen {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .upload-box {
+      background: var(--card);
+      border: 2px dashed #bbbbbb;
+      border-radius: 16px;
+      padding: 48px 36px;
+      text-align: center;
+      max-width: 480px;
+      width: 100%;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .upload-box:hover, .upload-box.dragover {
+      border-color: var(--primary);
+      background: #fff8f9;
+    }
+    .upload-box h2 {
+      font-size: 20px;
+      margin-bottom: 10px;
+    }
+    .upload-box p {
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.6;
+      margin-bottom: 20px;
+    }
+    .upload-btn {
+      background: var(--primary);
+      color: #fff;
+      display: inline-block;
+      padding: 10px 22px;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+
+    /* 主評分工作區 */
+    #workspace {
+      display: none;
+      flex: 1;
+      flex-direction: column;
+      padding: 18px 24px 28px;
+      gap: 20px;
+      max-width: 1600px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    /* 彈出圖片區 */
+    .stage-area {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 250px;
+      background: var(--card);
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      padding: 16px;
+      position: relative;
+    }
+
+    .stage-hint {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    .active-card {
+      width: 320px;
+      height: 210px;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.14);
+      cursor: grab;
+      position: relative;
+      background: #eee;
+      animation: popIn 0.28s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+      border: 3px solid #fff;
+    }
+
+    .active-card:active {
+      cursor: grabbing;
+      transform: scale(0.98);
+    }
+
+    .active-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+      display: block;
+    }
+
+    .card-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: rgba(0, 0, 0, 0.65);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      pointer-events: none;
+    }
+
+    @keyframes popIn {
+      0% { opacity: 0; transform: scale(0.75) translateY(15px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    .done-banner {
+      text-align: center;
+      padding: 20px;
+    }
+    .done-banner h3 {
+      font-size: 20px;
+      color: #16a34a;
+      margin-bottom: 6px;
+    }
+    .done-banner p {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    /* 6個分數大框框網格 */
+    .bins-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 12px;
+      flex: 1;
+      min-height: 320px;
+    }
+
+    .bin {
+      background: var(--card);
+      border: 2px dashed #cccccc;
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      padding: 10px;
+      transition: all 0.18s ease;
+      min-height: 300px;
+    }
+
+    .bin.drag-over {
+      border-color: var(--primary);
+      background: #fff5f7;
+      transform: translateY(-3px);
+      box-shadow: 0 8px 20px rgba(255, 56, 92, 0.12);
+    }
+
+    .bin-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid #eeeeee;
+    }
+
+    .bin-title {
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .bin-count {
+      background: #f0f0f0;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    /* 框框內的縮小圖片網格 */
+    .bin-items {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+      gap: 5px;
+      align-content: start;
+      flex: 1;
+      overflow-y: auto;
+      max-height: 400px;
+    }
+
+    .mini-thumb {
+      position: relative;
+      aspect-ratio: 4 / 3;
+      border-radius: 5px;
+      overflow: hidden;
+      border: 1px solid #ddd;
+      cursor: grab;
+      background: #eee;
+      transition: transform 0.12s ease;
+    }
+
+    .mini-thumb:hover {
+      transform: scale(1.06);
+      z-index: 5;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.2);
+    }
+
+    .mini-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      pointer-events: none;
+    }
+
+    .mini-num {
+      position: absolute;
+      bottom: 2px;
+      left: 2px;
+      background: rgba(0,0,0,0.65);
+      color: #fff;
+      font-size: 9px;
+      padding: 0 3px;
+      border-radius: 3px;
+      pointer-events: none;
+    }
+
+    .mini-remove {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 15px;
+      height: 15px;
+      background: rgba(220, 38, 38, 0.88);
+      color: #fff;
+      font-size: 10px;
+      line-height: 15px;
+      text-align: center;
+      border-radius: 50%;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+
+    .mini-thumb:hover .mini-remove {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="progress-wrap">
+      <div class="progress-text" id="progressText">請先載入 Excel 資料 (0 / 66)</div>
+      <div class="progress-bar-bg">
+        <div class="progress-bar-fill" id="progressFill"></div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="btn-secondary" id="undoBtn" style="display:none;" onclick="undoLast()">↩ 撤回上一張</button>
+      <button class="btn-submit" id="submitBtn" disabled onclick="exportExcel()">Submit 並匯出 Excel</button>
+    </div>
+  </header>
+
+  <!-- 載入 Excel 區塊 -->
+  <div id="uploadScreen">
+    <div class="upload-box" id="dropFileZone" onclick="document.getElementById('fileInput').click()">
+      <h2>載入 Airbnb_Taipei_Processed1.xlsx</h2>
+      <p>點擊選擇你的 Excel 檔案（或直接將檔案拖曳到此處），系統會自動讀取 66 張封面圖並保留所有原始欄位。</p>
+      <span class="upload-btn">選擇 Excel 檔案</span>
+      <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" style="display:none" />
+    </div>
+  </div>
+
+  <!-- 主評分區塊 -->
+  <div id="workspace">
+    <div class="stage-area" id="stageArea">
+      <div class="stage-hint">將下方圖片拖曳到 1–6 分的框框中（也可按鍵盤數字鍵 1–6 快速分類）</div>
+      <div id="activeCardContainer"></div>
+    </div>
+
+    <div class="bins-grid">
+      <div class="bin" data-score="1">
+        <div class="bin-header">
+          <span class="bin-title">1 分</span>
+          <span class="bin-count" id="count-1">0 張</span>
+        </div>
+        <div class="bin-items" id="bin-items-1"></div>
+      </div>
+
+      <div class="bin" data-score="2">
+        <div class="bin-header">
+          <span class="bin-title">2 分</span>
+          <span class="bin-count" id="count-2">0 張</span>
+        </div>
+        <div class="bin-items" id="bin-items-2"></div>
+      </div>
+
+      <div class="bin" data-score="3">
+        <div class="bin-header">
+          <span class="bin-title">3 分</span>
+          <span class="bin-count" id="count-3">0 張</span>
+        </div>
+        <div class="bin-items" id="bin-items-3"></div>
+      </div>
+
+      <div class="bin" data-score="4">
+        <div class="bin-header">
+          <span class="bin-title">4 分</span>
+          <span class="bin-count" id="count-4">0 張</span>
+        </div>
+        <div class="bin-items" id="bin-items-4"></div>
+      </div>
+
+      <div class="bin" data-score="5">
+        <div class="bin-header">
+          <span class="bin-title">5 分</span>
+          <span class="bin-count" id="count-5">0 張</span>
+        </div>
+        <div class="bin-items" id="bin-items-5"></div>
+      </div>
+
+      <div class="bin" data-score="6">
+        <div class="bin-header">
+          <span class="bin-title">6 分</span>
+          <span class="bin-count" id="count-6">0 張</span>
+        </div>
+        <div class="bin-items" id="bin-items-6"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let rawRows = [];          // 保留原始 1-66 筆完整欄位物件
+    let rawHeaders = [];       // 保留原始欄位順序
+    let items = [];            // { index: 0..65, id: 1..66, displayUrl: string, score: null | 1..6 }
+    let historyStack = [];     // 記錄操作順序以便撤回
+    let draggedIndex = null;   // 目前正在拖曳的項目 index
+
+    // 處理檔案上傳與拖曳
+    const fileInput = document.getElementById('fileInput');
+    const dropFileZone = document.getElementById('dropFileZone');
+
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files.length) handleFile(e.target.files[0]);
+    });
+
+    dropFileZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropFileZone.classList.add('dragover');
+    });
+    dropFileZone.addEventListener('dragleave', () => {
+      dropFileZone.classList.remove('dragover');
+    });
+    dropFileZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropFileZone.classList.remove('dragover');
+      if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+    });
+
+    function handleFile(file) {
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        const data = new Uint8Array(e.target.result);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const jsonData = XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
+
+        if (!jsonData.length) {
+          alert("Excel 檔案裡沒有資料！");
+          return;
+        }
+
+        const allKeys = Object.keys(jsonData[0]);
+        rawHeaders = allKeys.filter(k => !k.startsWith('__EMPTY') && !k.startsWith('Unnamed'));
+        rawRows = jsonData;
+
+        items = rawRows.map((row, idx) => {
+          let imgUrl = row['First_Image_URL'] || "";
+          if (!imgUrl && row['Listing Image']) {
+            imgUrl = String(row['Listing Image']).split('\n')[0].trim();
+          }
+          const displayUrl = String(imgUrl).replace('im_w=120', 'im_w=720');
+          return {
+            index: idx,
+            id: idx + 1,
+            displayUrl: displayUrl,
+            score: null
+          };
+        });
+
+        document.getElementById('uploadScreen').style.display = 'none';
+        document.getElementById('workspace').style.display = 'flex';
+        document.getElementById('undoBtn').style.display = 'inline-block';
+
+        setupBinsDragEvents();
+        renderAll();
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function getNextUnrated() {
+      return items.find(item => item.score === null);
+    }
+
+    function renderAll() {
+      const total = items.length;
+      const ratedCount = items.filter(i => i.score !== null).length;
+
+      document.getElementById('progressText').textContent = `已完成評分：${ratedCount} / ${total}`;
+      document.getElementById('progressFill').style.width = `${(ratedCount / total) * 100}%`;
+
+      const submitBtn = document.getElementById('submitBtn');
+      if (ratedCount === total && total > 0) {
+        submitBtn.disabled = false;
+        submitBtn.classList.add('ready');
+      } else {
+        submitBtn.disabled = true;
+        submitBtn.classList.remove('ready');
+      }
+
+      const stageContainer = document.getElementById('activeCardContainer');
+      const nextItem = getNextUnrated();
+
+      if (nextItem) {
+        stageContainer.innerHTML = `
+          <div class="active-card" draggable="true" id="activeCard" data-index="${nextItem.index}">
+            <span class="card-badge">#${nextItem.id} / ${total}</span>
+            <img src="${nextItem.displayUrl}" alt="Listing ${nextItem.id}" />
+          </div>
+        `;
+        const activeCard = document.getElementById('activeCard');
+        activeCard.addEventListener('dragstart', (e) => {
+          draggedIndex = nextItem.index;
+          e.dataTransfer.setData('text/plain', nextItem.index);
+        });
+      } else {
+        stageContainer.innerHTML = `
+          <div class="done-banner">
+            <h3>🎉 全部 ${total} 張圖片已分類完成！</h3>
+            <p>你可以檢查下方 1–6 框框內的縮圖（可直接拖曳微調），確認無誤後點擊右上角「Submit 並匯出 Excel」。</p>
+          </div>
+        `;
+      }
+
+      // 渲染 6 個框框內的縮小圖片
+      for (let s = 1; s <= 6; s++) {
+        const binContainer = document.getElementById(`bin-items-${s}`);
+        const binItems = items.filter(i => i.score === s);
+        document.getElementById(`count-${s}`).textContent = `${binItems.length} 張`;
+
+        binContainer.innerHTML = '';
+        binItems.forEach(item => {
+          const thumb = document.createElement('div');
+          thumb.className = 'mini-thumb';
+          thumb.draggable = true;
+          thumb.title = `編號 #${item.id}（可拖曳到其他分數框，或點右上角移除）`;
+          thumb.innerHTML = `
+            <img src="${item.displayUrl}" alt="#${item.id}" />
+            <span class="mini-num">#${item.id}</span>
+            <span class="mini-remove" title="退回重評">×</span>
+          `;
+
+          thumb.addEventListener('dragstart', (e) => {
+            draggedIndex = item.index;
+            e.dataTransfer.setData('text/plain', item.index);
+          });
+
+          thumb.querySelector('.mini-remove').addEventListener('click', (e) => {
+            e.stopPropagation();
+            item.score = null;
+            renderAll();
+          });
+
+          binContainer.appendChild(thumb);
+        });
+      }
+    }
+
+    function setupBinsDragEvents() {
+      const bins = document.querySelectorAll('.bin');
+      bins.forEach(bin => {
+        bin.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          bin.classList.add('drag-over');
+        });
+
+        bin.addEventListener('dragleave', () => {
+          bin.classList.remove('drag-over');
+        });
+
+        bin.addEventListener('drop', (e) => {
+          e.preventDefault();
+          bin.classList.remove('drag-over');
+          const score = parseInt(bin.getAttribute('data-score'), 10);
+          const idxStr = e.dataTransfer.getData('text/plain');
+          const idx = idxStr !== "" ? parseInt(idxStr, 10) : draggedIndex;
+
+          if (idx !== null && !isNaN(idx) && items[idx]) {
+            const prevScore = items[idx].score;
+            if (prevScore !== score) {
+              historyStack.push({ index: idx, prevScore: prevScore });
+              items[idx].score = score;
+              renderAll();
+            }
+          }
+          draggedIndex = null;
+        });
+      });
+    }
+
+    // 支援鍵盤 1-6 快捷鍵
+    document.addEventListener('keydown', (e) => {
+      if (['1', '2', '3', '4', '5', '6'].includes(e.key)) {
+        const nextItem = getNextUnrated();
+        if (nextItem) {
+          const score = parseInt(e.key, 10);
+          historyStack.push({ index: nextItem.index, prevScore: null });
+          nextItem.score = score;
+          renderAll();
+        }
+      }
+    });
+
+    function undoLast() {
+      if (!historyStack.length) return;
+      const last = historyStack.pop();
+      items[last.index].score = last.prevScore;
+      renderAll();
+    }
+
+    // 匯出 Excel，最後一欄改為「評分 1-6」
+    function exportExcel() {
+      const unrated = items.filter(i => i.score === null);
+      if (unrated.length > 0) {
+        alert(`還有 ${unrated.length} 張圖片尚未評分喔！`);
+        return;
+      }
+
+      const exportData = rawRows.map((row, idx) => {
+        const newRow = {};
+        rawHeaders.forEach(header => {
+          newRow[header] = row[header];
+        });
+        newRow['評分 1-6'] = items[idx].score;
+        return newRow;
+      });
+
+      const worksheet = XLSX.utils.json_to_sheet(exportData, {
+        header: [...rawHeaders, '評分 1-6']
+      });
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Sheet1');
+
+      XLSX.writeFile(workbook, 'Airbnb_Taipei_Rated_66_Score6.xlsx');
+    }
+  </script>
+</body>
+</html>
